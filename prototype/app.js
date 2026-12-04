@@ -1,7 +1,7 @@
 // Jenko Palmer — "Ink & Voltage" prototype
 // Plain ES modules, no build step. Sections:
-// 1. data  2. audio engine  3. pen line & boil  4. figure travel
-// 5. lightning  6. pen-nib cursor  7. releases shelf  8. player
+// 1. data  2. audio engine  3. pen line & boil  4. figure travel + halftone dots
+// 4b. aurora  5. lightning + neon  6. pen-nib cursor  7. releases shelf  8. player
 // 9. about prints  10. router (darkroom transition)  11. boot
 
 import { HERO_PATH, HERO_VIEWBOX } from './assets/hero-path.js';
@@ -184,7 +184,7 @@ function sizeFrame() {
 
 /* ------------------------------------------------------------------ */
 /* 4. Figure: drawn as one pen line, then travels to the corner on scroll */
-const figure = $('.figure'), slot = $('.hero__slot'), trace = $('.figure__trace'), figSvg = $('.figure__line');
+const figure = $('.figure'), slot = $('.hero__slot'), trace = $('.figure__trace'), figSvg = $('.figure__line'), dock = $('.dock');
 trace.setAttribute('d', HERO_PATH);
 let figScale = 1, figP = 0;
 function layoutFigure() {
@@ -196,9 +196,12 @@ function layoutFigure() {
   if (desktop) {
     figP = clamp(scrollY / (innerHeight * 0.85), 0, 1);
     const e = easeInOut(figP);
-    const endH = 64, endS = endH / h;
+    // dock: a hairline box under the nav, top right (the reference's logo box)
+    const endH = clamp(innerHeight * 0.22, 150, 210), endS = endH / h, endW = w * endS;
     const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--frame-inset')) || 12;
-    const ex = inset + 18 - (w * endS - w * endS * 0.62) / 2, ey = inset + 6;
+    const boxW = endW + 28, boxH = endH + 34, boxX = innerWidth - inset - 22 - boxW, boxY = inset + 8 + 60;
+    Object.assign(dock.style, { left: `${boxX}px`, top: `${boxY}px`, width: `${boxW}px`, height: `${boxH}px` });
+    const ex = boxX + 14, ey = boxY + 28;
     x = lerp(r.left, ex, e); y = lerp(r.top, ey, e); s = lerp(1, endS, e);
     figure.style.position = 'fixed';
   } else {
@@ -210,6 +213,130 @@ function layoutFigure() {
   const svgScale = Math.min(w / HERO_VIEWBOX[0], h / HERO_VIEWBOX[1]);
   trace.style.strokeWidth = String(clamp((desktop ? 3.2 : 2.4) / (svgScale * s), 2, 60));
   document.body.classList.toggle('is-scrolled', desktop && figP > 0.55);
+}
+
+/* Halftone: the cut-out sampled into a grid of dots, sized by brightness.
+   They breathe, swell with the music, and a neon scan band sweeps through them as you scroll. */
+const dotsCv = $('.figure__dots'), dctx = dotsCv.getContext('2d');
+let dots = null, dotsBorn = 0, dotsDirty = true;
+function buildDots() {
+  const img = $('.figure__photo'); const w = slot.offsetWidth, h = slot.offsetHeight;
+  if (!img.naturalWidth || !w || !h) return;
+  const step = w < 360 ? 5 : clamp(Math.round(h / 118), 5, 9);
+  const cols = Math.floor(w / step), rows = Math.floor(h / step);
+  const off = document.createElement('canvas'); off.width = cols; off.height = rows;
+  const o = off.getContext('2d', { willReadFrequently: true }); o.drawImage(img, 0, 0, cols, rows);
+  const px = o.getImageData(0, 0, cols, rows).data;
+  const xs = [], ys = [], vs = [];
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const k = (y * cols + x) * 4; const a = px[k + 3] / 255; if (a < 0.45) continue;
+    const lum = (0.3 * px[k] + 0.59 * px[k + 1] + 0.11 * px[k + 2]) / 255;
+    xs.push((x + 0.5) * step + (y % 2 ? step * 0.25 : -step * 0.25)); ys.push((y + 0.5) * step);
+    vs.push(clamp(0.05 + Math.pow(clamp((lum - 0.1) * 1.6, 0, 1), 1.25) * 0.95, 0, 1));
+  }
+  const rowStart = new Uint32Array(rows + 1); let k = 0;
+  for (let r = 0; r <= rows; r++) { while (k < ys.length && ys[k] < r * step) k++; rowStart[r] = k; }
+  dots = { xs: Float32Array.from(xs), ys: Float32Array.from(ys), vs: Float32Array.from(vs), step, w, h, rowStart };
+  for (const c of [dotsCv, scanCv]) { c.width = Math.round(w * DPR); c.height = Math.round(h * DPR); }
+  dotsDirty = true;
+}
+const scanCv = $('.figure__scan'), scx = scanCv.getContext('2d');
+let scanT = 0;
+function dotRadius(i, lv = 0) {
+  const v = dots.vs[i];
+  return Math.min(dots.step * 0.5 * (0.12 + v * 0.95) * (1 + lv * 0.6 * v), dots.step * 0.6);
+}
+// the whole halftone: breathes slowly, so ~15 fps is plenty
+function drawDots(now) {
+  if (!dots || world !== 'home') return;
+  if (dotsBorn === 0 && document.body.classList.contains('is-ready')) dotsBorn = now;
+  const { xs, ys, w, h } = dots;
+  const reveal = RM ? 2 : clamp((now - (dotsBorn || now)) / 1600, 0, 1) * 1.25; // rises from the feet up
+  dctx.setTransform(DPR, 0, 0, DPR, 0, 0); dctx.clearRect(0, 0, w, h);
+  const base = new Path2D();
+  for (let i = 0; i < xs.length; i++) {
+    if ((1 - ys[i] / h) > reveal) continue;
+    const r = dotRadius(i); if (r < 0.55) continue;
+    base.moveTo(xs[i] + r, ys[i]); base.arc(xs[i], ys[i], r, 0, 6.2832);
+  }
+  dctx.fillStyle = 'rgba(242, 237, 228, 0.92)'; dctx.fill(base);
+}
+// the neon scan band: only the few rows it covers, redrawn often
+function drawScan(now) {
+  if (!dots || world !== 'home' || RM) return;
+  const { xs, ys, step, w, h, rowStart } = dots;
+  const t = now / 1000, lv = engine.playing ? engine.level() : 0;
+  scanT += (engine.playing ? 160 : 90) * (1 + neon * 2) / 60;
+  const bandY = ((scrollY * 1.1 + scanT) % (h * 1.5)) - h * 0.25;
+  const amt = 0.35 + neon * 0.9 + lv * 1.2, spread = step * (3.2 + Math.min(lv, 0.5) * 3);
+  scx.setTransform(DPR, 0, 0, DPR, 0, 0); scx.clearRect(0, 0, w, h);
+  if (now - dotsBorn < 1600) return;
+  const r0 = clamp(Math.floor((bandY - spread * 1.6) / step), 0, rowStart.length - 1), r1 = clamp(Math.ceil((bandY + spread * 1.6) / step), 0, rowStart.length - 1);
+  const lit = new Path2D(), halo = new Path2D();
+  for (let i = rowStart[r0]; i < rowStart[r1]; i++) {
+    const d = (ys[i] - bandY) / spread; const b = Math.exp(-d * d) * amt; if (b < 0.28) continue;
+    const r = Math.min(dotRadius(i, lv) + b * step * 0.18, step * 0.66);
+    lit.moveTo(xs[i] + r, ys[i]); lit.arc(xs[i], ys[i], r, 0, 6.2832);
+    halo.moveTo(xs[i] + r * 2, ys[i]); halo.arc(xs[i], ys[i], r * 2, 0, 6.2832);
+  }
+  scx.fillStyle = accentHex; scx.globalAlpha = 0.22; scx.fill(halo); scx.globalAlpha = 1; scx.fill(lit);
+}
+
+/* ------------------------------------------------------------------ */
+/* 4b. Aurora: soft ribbons of smoke-blue, steel and ember, drawn small and stretched to the screen.
+   It leans toward the cover you hover, glows with the music and brightens as you scroll. */
+const aur = $('.aurora'), actx = aur.getContext('2d');
+const AW = 256, AH = 144; aur.width = AW; aur.height = AH;
+const hexRgb = (h) => { const n = parseInt(h.replace('#', ''), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+let accentHex = '#f5e10a';
+const auroraTint = { cur: hexRgb('#1e2f6b'), to: hexRgb('#1e2f6b') };
+const auroraAcc = { cur: hexRgb('#e07a3a'), to: hexRgb('#e07a3a') };
+const RIBBONS = [
+  { c: [70, 112, 196], x: 0.64, y: 0.34, ax: 0.2, ay: 0.14, sx: 0.85, sy: 0.2, f: 0.07, p: 0.0, a: 0.95, rot: -0.7 },
+  { c: [150, 166, 196], x: 0.46, y: 0.58, ax: 0.24, ay: 0.18, sx: 0.6, sy: 0.16, f: 0.05, p: 2.1, a: 0.6, rot: 0.6 },
+  { tint: true, x: 0.28, y: 0.3, ax: 0.2, ay: 0.2, sx: 0.7, sy: 0.4, f: 0.04, p: 4.0, a: 0.9, rot: 0.2 },
+  { acc: true, x: 0.58, y: 0.62, ax: 0.18, ay: 0.12, sx: 0.32, sy: 0.14, f: 0.09, p: 1.2, a: 0.55, rot: -0.3 },
+  { c: [40, 60, 130], x: 0.82, y: 0.76, ax: 0.15, ay: 0.12, sx: 0.8, sy: 0.3, f: 0.03, p: 5.3, a: 0.85, rot: 0.9 },
+  { c: [110, 130, 180], x: 0.2, y: 0.8, ax: 0.16, ay: 0.1, sx: 0.5, sy: 0.12, f: 0.06, p: 3.3, a: 0.5, rot: -1.1 },
+];
+function setAuroraTint(hex) { auroraTint.to = hexRgb(hex); }
+function drawAurora(now) {
+  if (world !== 'home') return;
+  const t = RM ? 12 : now / 1000, lv = engine.playing ? engine.level() : 0;
+  for (const o of [auroraTint, auroraAcc]) for (let k = 0; k < 3; k++) o.cur[k] = lerp(o.cur[k], o.to[k], 0.04);
+  const sy = scrollY / Math.max(1, innerHeight);
+  actx.setTransform(1, 0, 0, 1, 0, 0); actx.globalCompositeOperation = 'source-over';
+  actx.fillStyle = '#07080b'; actx.fillRect(0, 0, AW, AH);
+  actx.globalCompositeOperation = 'lighter';
+  RIBBONS.forEach((b, i) => {
+    const c = b.tint ? auroraTint.cur.map((v) => Math.min(255, v * 1.9 + 20)) : b.acc ? auroraAcc.cur : b.c;
+    const x = AW * (b.x + b.ax * Math.sin(t * b.f * 6.28 + b.p) - 0.04 * sy * (i % 2 ? 1 : -1));
+    const y = AH * (b.y + b.ay * Math.cos(t * b.f * 5.1 + b.p * 1.3) - 0.12 * sy);
+    const a = b.a * (0.9 + neon * 0.5 + (b.acc || b.tint ? lv * 0.9 : lv * 0.25));
+    actx.setTransform(b.sx * AW * 0.5, 0, 0, b.sy * AW * 0.5, x, y); actx.rotate(b.rot + Math.sin(t * 0.11 + i) * 0.35);
+    const g = actx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${clamp(a, 0, 1)})`);
+    g.addColorStop(0.55, `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${clamp(a * 0.28, 0, 1)})`);
+    g.addColorStop(1, `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},0)`);
+    actx.fillStyle = g; actx.fillRect(-1, -1, 2, 2);
+  });
+  actx.setTransform(1, 0, 0, 1, 0, 0); actx.globalCompositeOperation = 'source-over';
+  // vignette so the edges stay inky
+  const v = actx.createRadialGradient(AW / 2, AH / 2, AH * 0.3, AW / 2, AH / 2, AW * 0.62);
+  v.addColorStop(0, 'rgba(7,8,11,0)'); v.addColorStop(1, 'rgba(7,8,11,0.7)'); actx.fillStyle = v; actx.fillRect(0, 0, AW, AH);
+}
+
+/* Scroll speed → neon. Smoothed so it surges and decays like a gas tube. */
+let neon = 0, skew = 0, lastY = scrollY, lastNeon = -1, lastSkew = 0, lastRail = -1;
+const rail = $('.rail span'), neonEls = [$('.name'), $('.shelf')];
+function scrollNeon() {
+  const dy = scrollY - lastY; lastY = scrollY;
+  neon = lerp(neon, clamp(Math.abs(dy) / 28, 0, 1), Math.abs(dy) > 0 ? 0.25 : 0.06);
+  skew = RM ? 0 : lerp(skew, clamp(dy * 0.08, -3.5, 3.5), 0.18);
+  if (Math.abs(neon - lastNeon) > 0.008) { neonEls.forEach((el) => el.style.setProperty('--neon', neon.toFixed(3))); lastNeon = neon; }
+  if (Math.abs(skew - lastSkew) > 0.02) { neonEls[1].style.setProperty('--skew', skew.toFixed(2)); lastSkew = skew; }
+  const prog = clamp(scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight), 0, 1);
+  if (Math.abs(prog - lastRail) > 0.002) { rail.style.transform = `scaleY(${prog})`; lastRail = prog; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -260,10 +387,35 @@ function strike(target) {
   bolts.push({ pts: jag(pts[k], [pts[k][0] + (Math.random() - 0.5) * 120, pts[k][1] + (Math.random() - 0.2) * 90], 0.4, 4), born: performance.now(), life: 180, w: 1.2 });
 }
 function sizeCanvas(c, ctx) { c.width = innerWidth * DPR; c.height = innerHeight * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0); }
-function drawBolts(now) {
+// neon comets run round his outline; scrolling speeds them up and lights the whole tube
+let cometPos = 0;
+function drawNeon(now, dt) {
+  if (!outline.length || world !== 'home' || RM || !document.body.classList.contains('is-drawn')) return;
+  const { map } = toScreen(); const n = outline.length;
+  cometPos = (cometPos + dt * (0.00004 + neon * 0.0009)) % 1;
+  sctx.lineCap = 'round'; sctx.lineJoin = 'round';
+  if (neon > 0.04) {
+    sctx.beginPath(); for (let i = 0; i < n; i += 2) { const [x, y] = map(outline[i]); i ? sctx.lineTo(x, y) : sctx.moveTo(x, y); }
+    sctx.strokeStyle = '#f5e10a';
+    sctx.globalAlpha = neon * 0.14; sctx.lineWidth = 18 + neon * 10; sctx.stroke();
+    sctx.globalAlpha = neon * 0.3; sctx.lineWidth = 8; sctx.stroke();
+    sctx.globalAlpha = neon * 0.85; sctx.lineWidth = 2.5 + neon * 2; sctx.stroke();
+  }
+  [[0, '#fffbe0'], [0.5, accentHex]].forEach(([o, col]) => {
+    const head = Math.floor(((cometPos + o) % 1) * n), len = Math.floor(n * (0.05 + neon * 0.08));
+    sctx.beginPath();
+    for (let k = 0; k < len; k++) { const [x, y] = map(outline[(head - k + n) % n]); k ? sctx.lineTo(x, y) : sctx.moveTo(x, y); }
+    const lw = figScale < 0.5 ? 2 : 3.2, a = 0.55 + neon * 0.45; sctx.strokeStyle = col;
+    sctx.globalAlpha = a * 0.25; sctx.lineWidth = lw * 4; sctx.stroke();
+    sctx.globalAlpha = a; sctx.lineWidth = lw; sctx.stroke();
+  });
+  sctx.globalAlpha = 1; sctx.shadowBlur = 0;
+}
+function drawBolts(now, dt = 16) {
   sctx.clearRect(0, 0, innerWidth, innerHeight);
+  drawNeon(now, dt);
   if (!bolts.length) return;
-  const volt = getComputedStyle(document.body).getPropertyValue('--volt').trim() || '#f5e10a';
+  const volt = '#f5e10a';
   sctx.lineCap = 'round'; sctx.lineJoin = 'round';
   for (let i = bolts.length - 1; i >= 0; i--) {
     const b = bolts[i]; const age = now - b.born;
@@ -271,8 +423,10 @@ function drawBolts(now) {
     const a = (1 - age / b.life) * (0.65 + Math.random() * 0.35);
     if (b.arc && Math.random() < 0.35) b.pts = jag(b.pts[0], b.pts[b.pts.length - 1], 0.32, 6);
     sctx.beginPath(); b.pts.forEach(([x, y], k) => (k ? sctx.lineTo(x, y) : sctx.moveTo(x, y)));
-    sctx.globalAlpha = a; sctx.strokeStyle = volt; sctx.lineWidth = b.w * 2.2; sctx.shadowColor = volt; sctx.shadowBlur = 16; sctx.stroke();
-    sctx.shadowBlur = 0; sctx.strokeStyle = '#fffbe0'; sctx.lineWidth = b.w * 0.7; sctx.stroke();
+    sctx.strokeStyle = volt;
+    sctx.globalAlpha = a * 0.18; sctx.lineWidth = b.w * 9; sctx.stroke();
+    sctx.globalAlpha = a; sctx.lineWidth = b.w * 2.2; sctx.stroke();
+    sctx.strokeStyle = '#fffbe0'; sctx.lineWidth = b.w * 0.7; sctx.stroke();
   }
   sctx.globalAlpha = 1;
 }
@@ -336,7 +490,7 @@ function artMarkup(r) {
   return `<img class="release__cover" src="${coverSrc(r)}" alt="${r.title} cover art" width="1200" height="1200" loading="lazy" decoding="async">`;
 }
 track.innerHTML = RELEASES.map((r, i) => `
-  <li class="release" data-n="${r.n}" data-type="${r.type}" style="--tilt:${[-3, 2, -1.5, 3, -2.5, 1.5, -2, 2.5][i % 8]}deg">
+  <li class="release" data-n="${r.n}" data-type="${r.type}" style="--tilt:${[-3, 2, -1.5, 3, -2.5, 1.5, -2, 2.5][i % 8]}deg;--c:${r.accent}">
     <span class="release__num" aria-hidden="true">No.${String(r.n).padStart(2, '0')}</span>
     <button class="release__btn" type="button" aria-label="Play ${r.title}">
       <div class="release__art"><div class="vinyl" aria-hidden="true"><div class="vinyl__disc"><div class="vinyl__label" style="background-image:url(${r.missingArt ? '' : coverSrc(r)});background-color:${r.accent}"></div></div></div>${artMarkup(r)}</div>
@@ -386,7 +540,7 @@ $$('.chip[data-filter]').forEach((chip) => chip.addEventListener('click', () => 
 }));
 
 // hover / focus: tint the world with the cover, reveal the record
-function setTint(r) { document.body.style.setProperty('--tint', r.tint); }
+function setTint(r) { document.body.style.setProperty('--tint', r.tint); setAuroraTint(r.tint); }
 function focusRelease(li) {
   $$('.release.is-focus', track).forEach((el) => el !== li && el.classList.remove('is-focus'));
   li.classList.add('is-focus'); shelf.classList.add('has-focus');
@@ -396,7 +550,7 @@ track.addEventListener('pointerover', (e) => { const li = e.target.closest('.rel
 track.addEventListener('focusin', (e) => { const li = e.target.closest('.release'); if (li) focusRelease(li); });
 track.addEventListener('pointerleave', () => {
   shelf.classList.remove('has-focus'); $$('.release.is-focus', track).forEach((el) => el.classList.remove('is-focus'));
-  document.body.style.setProperty('--tint', current ? current.tint : '#1a1612');
+  document.body.style.setProperty('--tint', current ? current.tint : '#1a1612'); setAuroraTint(current ? current.tint : '#1e2f6b');
 });
 
 // drag to scroll with a little inertia (mouse only; touch scrolls natively)
@@ -456,10 +610,14 @@ function render() {
   document.body.classList.toggle('is-playing', on);
   if (r) {
     document.body.style.setProperty('--accent', r.accent); setTint(r);
+    accentHex = r.accent; auroraAcc.to = hexRgb(r.accent);
     player.hidden = false; player.classList.toggle('is-on', on);
     $('.player__title').textContent = r.title;
     const img = $('.player__disc img'); img.src = r.missingArt ? coverSrc(LATEST) : coverSrc(r); img.alt = '';
     $('.player__toggle').setAttribute('aria-label', on ? `Pause ${r.title}` : `Play ${r.title}`);
+    const next = [1, 2, 3].map((k) => RELEASES[(r.n - 1 + k) % RELEASES.length]);
+    $('.player__list').innerHTML = next.map((q) => `<li><button type="button" data-n="${q.n}" aria-label="Play ${q.title}">
+      <img src="${coverSrc(q.missingArt ? LATEST : q)}" alt="" width="30" height="30"><span>${q.title}</span><span class="no">No.${String(q.n).padStart(2, '0')}</span></button></li>`).join('');
   }
   const latestOn = on && r === LATEST;
   latest.classList.toggle('is-on', latestOn); playBig.classList.toggle('is-on', latestOn);
@@ -475,6 +633,7 @@ function render() {
 }
 playBig.addEventListener('click', () => togglePlay(LATEST));
 $('.player__toggle').addEventListener('click', () => current && togglePlay(current));
+$('.player__list').addEventListener('click', (e) => { const b = e.target.closest('button[data-n]'); if (b) { uiSound(); togglePlay(RELEASES[b.dataset.n - 1]); } });
 const bar = $('.player__bar span');
 
 $('.sound').addEventListener('click', (e) => {
@@ -564,7 +723,7 @@ async function go(to, instant = false) {
     world = to; document.body.dataset.world = to;
     home.hidden = to !== 'home'; about.hidden = to !== 'about';
     figure.toggleAttribute('inert', to !== 'home');
-    scrollTo(0, 0); layoutFigure(); if (to === 'about') layoutPrints(false);
+    scrollTo(0, 0); layoutFigure(); if (to === 'about') layoutPrints(false); else dotsDirty = true;
     markNav();
   };
   if (instant || RM) { swap(); if (to === 'about') document.body.classList.add('is-developed'); busy = false; return; }
@@ -580,18 +739,34 @@ async function go(to, instant = false) {
 }
 addEventListener('hashchange', () => { if (location.hash === '#releases') return; go(routeFromHash()); });
 $('.scroll-hint').addEventListener('click', (e) => { e.preventDefault(); $('#releases').scrollIntoView({ behavior: RM ? 'auto' : 'smooth' }); });
+$$('[data-goto="releases"]').forEach((a) => a.addEventListener('click', async (e) => {
+  e.preventDefault();
+  if (world !== 'home') { history.replaceState(null, '', '#music'); await go('home'); }
+  $('#releases').scrollIntoView({ behavior: RM ? 'auto' : 'smooth' });
+}));
 $$('[data-route]').forEach((a) => a.addEventListener('click', (e) => {
   if (a.dataset.route === 'home' && world === 'home') { e.preventDefault(); scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); history.replaceState(null, '', '#music'); }
 }));
 
 /* ------------------------------------------------------------------ */
 /* 11. Boot */
-function onResize() { sizeFrame(); sizeCanvas(sparks, sctx); sizeCanvas(ink, ictx); layoutFigure(); layoutPrints(false); }
+function onResize() { sizeFrame(); sizeCanvas(sparks, sctx); sizeCanvas(ink, ictx); layoutFigure(); layoutPrints(false); if (!dots || dots.w !== slot.offsetWidth || dots.h !== slot.offsetHeight) buildDots(); }
 addEventListener('resize', onResize);
 addEventListener('scroll', layoutFigure, { passive: true });
+let lastNow = performance.now(), frameNo = 0;
+const PERF = location.search.includes('perf') ? (window.__loopMs = []) : null;
 function loop(now) {
-  lightningTick(now); drawBolts(now); drawInk(now);
+  const t0 = PERF && performance.now();
+  const dt = Math.min(64, now - lastNow); lastNow = now;
+  scrollNeon(); frameNo++;
+  if (frameNo % 2 === 0) drawAurora(now);
+  // the full halftone only redraws while it rises in (or after a resize); the music lives in the scan band
+  const rising = dotsBorn === 0 || now - dotsBorn < 1700;
+  if ((rising || dotsDirty) && frameNo % 4 === 1) { drawDots(now); dotsDirty = false; }
+  if (frameNo % 2 === 1) drawScan(now);
+  lightningTick(now); drawBolts(now, dt); drawInk(now);
   if (engine.playing) bar.style.transform = `scaleX(${engine.progress()})`;
+  if (PERF) PERF.push(performance.now() - t0);
   requestAnimationFrame(loop);
 }
 async function boot() {
@@ -599,6 +774,7 @@ async function boot() {
   onResize(); sampleOutline();
   if (routeFromHash() === 'about') go('about', true); else markNav();
   try { await $('.figure__photo').decode(); } catch (_) { /* draw anyway */ }
+  buildDots();
   document.body.classList.remove('is-loading');
   requestAnimationFrame(() => document.body.classList.add('is-ready'));
   setTimeout(() => document.body.classList.add('is-drawn'), RM ? 0 : 2300);
