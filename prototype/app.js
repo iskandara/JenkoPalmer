@@ -553,7 +553,7 @@ printEls.forEach((el, i) => {
 /* 10. Router: Music ⇄ About, with a darkroom "develop" transition */
 const home = $('#home'), about = $('#about'), darkroom = $('.darkroom');
 let world = 'home', busy = false;
-function routeFromHash() { return location.hash.startsWith('#/about') ? 'about' : 'home'; }
+function routeFromHash() { return location.hash === '#about' ? 'about' : 'home'; }
 function markNav() {
   $$('.nav__links [data-route]').forEach((a) => (a.dataset.route === world ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
 }
@@ -581,7 +581,7 @@ async function go(to, instant = false) {
 addEventListener('hashchange', () => { if (location.hash === '#releases') return; go(routeFromHash()); });
 $('.scroll-hint').addEventListener('click', (e) => { e.preventDefault(); $('#releases').scrollIntoView({ behavior: RM ? 'auto' : 'smooth' }); });
 $$('[data-route]').forEach((a) => a.addEventListener('click', (e) => {
-  if (a.dataset.route === 'home' && world === 'home') { e.preventDefault(); scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); history.replaceState(null, '', '#/'); }
+  if (a.dataset.route === 'home' && world === 'home') { e.preventDefault(); scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); history.replaceState(null, '', '#music'); }
 }));
 
 /* ------------------------------------------------------------------ */

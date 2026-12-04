@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jenko Palmer — prototype</title>
 <meta name="description" content="Jenko Palmer: releases, music and the person behind them. Design prototype.">
 <meta name="theme-color" content="#0e0e0e">
@@ -33,10 +33,10 @@
 </svg>
 
 <header class="nav" role="banner">
-  <a class="nav__mark" href="#/" data-route="home" aria-label="Jenko Palmer, home">Jenko Palmer</a>
+  <a class="nav__mark" href="#music" data-route="home" aria-label="Jenko Palmer, home">Jenko Palmer</a>
   <nav class="nav__links" aria-label="Main">
-    <a class="sticker" href="#/" data-route="home" data-bolt><span>Music</span></a>
-    <a class="sticker sticker--red" href="#/about" data-route="about" data-bolt><span>About</span></a>
+    <a class="sticker" href="#music" data-route="home" data-bolt><span>Music</span></a>
+    <a class="sticker sticker--red" href="#about" data-route="about" data-bolt><span>About</span></a>
     <button class="sound" type="button" aria-pressed="false" data-bolt>
       <svg viewBox="0 0 32 32" aria-hidden="true"><path class="sound__body" d="M5 12.5h5l7-6v19l-7-6H5z"/><path class="sound__wave" d="M21 11c2.4 2.6 2.4 7.4 0 10M24.5 7.5c4.4 4.6 4.4 12.4 0 17"/><path class="sound__off" d="M21.5 12.5l7 7M28.5 12.5l-7 7"/></svg>
       <span class="sound__label">Sound off</span>
@@ -45,7 +45,7 @@
 </header>
 
 <!-- The figure lives outside the flow so it can travel from the hero to the corner while you scroll -->
-<a class="figure" href="#/" data-route="home" aria-label="Back to the top">
+<a class="figure" href="#music" data-route="home" aria-label="Back to the top">
   <img class="figure__photo" src="assets/hero-cutout.webp" alt="" width="900" height="1350" decoding="async">
   <span class="figure__tint" aria-hidden="true"></span>
   <svg class="figure__line" viewBox="0 0 900 1350" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
@@ -140,6 +140,7 @@
       <footer class="about__foot">
         <p class="note">booking &amp; press →</p>
         <a class="sticker sticker--ink" href="mailto:booking@example.com" data-bolt><span>Get in touch</span></a>
+        <p class="note">booking@example.com</p>
       </footer>
     </div>
   </section>
